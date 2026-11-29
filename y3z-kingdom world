@@ -1,0 +1,1566 @@
+--[[
+    y3z | واجهة اللعب المتكاملة (خفيف جداً)
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local MarketplaceService = game:GetService("MarketplaceService")
+local TeleportService = game:GetService("TeleportService")
+local VirtualUser = game:GetService("VirtualUser")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local DiscordLink = "https://discord.gg/7pMkmGYHAE"
+
+-- ==========================================
+-- 1. التحقق من الماب (عالم المملكة / Kingdom World فقط)
+-- ==========================================
+local function isKingdomWorldMap()
+	local names = { tostring(game.Name or ""), tostring(workspace.Name or "") }
+	pcall(function()
+		local info = MarketplaceService:GetProductInfoAsync(game.PlaceId)
+		if info and info.Name then table.insert(names, tostring(info.Name)) end
+	end)
+	for _, raw in ipairs(names) do
+		local s = string.lower(raw)
+		if s:find("عالم المملكة", 1, true) or s:find("kingdom world", 1, true) or s:find("kingdom", 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+if not isKingdomWorldMap() then
+	pcall(function()
+		game:GetService("StarterGui"):SetCore("SendNotification", {
+			Title = "y3z",
+			Text = "هذا السكربت يعمل فقط في ماب عالم المملكة (Kingdom World)",
+			Duration = 5
+		})
+	end)
+	return
+end
+
+-- ==========================================
+-- 2. الشخصية والإعدادات
+-- ==========================================
+local Character, Humanoid, RootPart
+local flyOn, noclipOn, infJumpOn, speedOn, jumpOn, liftOn = false, false, false, false, false, false
+local autoTurboOn, autoTurboTimer = false, 0
+local flyBV, flyBG, flyConn, flyBoostY = nil, nil, nil, 0
+local liftGyro = nil
+local fixedSpeedOn, waterCarOn, antiAfkOn = false, false, true
+local waterDeck, antiAfkTimer = nil, 0
+
+local syncSpeed, syncJump, syncInfJump, syncFly = nil, nil, nil, nil
+local syncTurbo, syncLift, syncFixedSpeed, syncWaterCar, syncAntiAfk = nil, nil, nil, nil, nil
+local syncShaders, syncTheme = nil, nil
+
+local function bindChar(char)
+	if not char then return end
+	Character = char
+	Humanoid = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+	RootPart = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 5)
+	if flyOn then
+		task.defer(function()
+			if flyOn and RootPart and Humanoid then
+				if flyConn then flyConn:Disconnect() flyConn = nil end
+				if flyBV then flyBV:Destroy() flyBV = nil end
+				if flyBG then flyBG:Destroy() flyBG = nil end
+				Humanoid.PlatformStand = true
+				flyBV = Instance.new("BodyVelocity", RootPart)
+				flyBV.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+				flyBG = Instance.new("BodyGyro", RootPart)
+				flyBG.MaxTorque, flyBG.P = Vector3.new(1e6, 1e6, 1e6), 10000
+				flyConn = RunService.RenderStepped:Connect(function()
+					if not flyOn or not RootPart or not flyBV or not flyBG or not Humanoid then return end
+					local cam = workspace.CurrentCamera
+					local dir = Humanoid.MoveDirection
+					if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+					if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+					if flyBoostY ~= 0 then dir += Vector3.new(0, flyBoostY, 0) end
+					if dir.Magnitude > 1 then dir = dir.Unit end
+					flyBV.Velocity = dir * (25 * 2.4)
+					if cam then flyBG.CFrame = CFrame.lookAt(RootPart.Position, RootPart.Position + cam.CFrame.LookVector) end
+				end)
+			end
+		end)
+	end
+end
+if LocalPlayer.Character then bindChar(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(bindChar)
+
+local Config = {
+	lang = "ar",
+	themeKey = "white",
+	speed = 28,
+	jump = 65,
+	flySpeed = 25,
+	turboInterval = 0.25,
+	turboMode = "medium",
+	turboPower = 125,
+	tiltAngle = 35,
+	tiltSide = -1,
+	cruiseSpeed = 100,
+	uiScale = 1,
+	shaderPreset = "off",
+	brightness = 2,
+	contrast = 0,
+	saturation = 0,
+	ambient = 120
+}
+
+local Palette = {
+	gold = Color3.fromRGB(235, 195, 95),
+	red = Color3.fromRGB(239, 68, 68),
+	green = Color3.fromRGB(34, 197, 94),
+	blue = Color3.fromRGB(59, 130, 246),
+	purple = Color3.fromRGB(168, 85, 247),
+	cyan = Color3.fromRGB(34, 211, 238),
+	orange = Color3.fromRGB(249, 115, 22),
+	white = Color3.fromRGB(242, 242, 246),
+	black = Color3.fromRGB(26, 26, 30)
+}
+
+local ColorLabels = {
+	gold = { ar = "ذهبي", en = "Gold" },
+	red = { ar = "أحمر", en = "Red" },
+	green = { ar = "أخضر", en = "Green" },
+	blue = { ar = "أزرق", en = "Blue" },
+	purple = { ar = "بنفسجي", en = "Purple" },
+	cyan = { ar = "سماوي", en = "Cyan" },
+	orange = { ar = "برتقالي", en = "Orange" },
+	white = { ar = "أبيض", en = "White" },
+	black = { ar = "أسود", en = "Black" }
+}
+
+local function L(ar, en) return Config.lang == "en" and en or ar end
+local function colorName(key)
+	local item = ColorLabels[key]
+	return item and (Config.lang == "en" and item.en or item.ar) or tostring(key)
+end
+
+-- ==========================================
+-- 3. الواجهة والإشعارات
+-- ==========================================
+pcall(function()
+	if CoreGui:FindFirstChild("y3z_UI") then CoreGui.y3z_UI:Destroy() end
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if pg and pg:FindFirstChild("y3z_UI") then pg.y3z_UI:Destroy() end
+end)
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "y3z_UI"
+Gui.ResetOnSpawn = false
+Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Gui.DisplayOrder = 999999
+if not pcall(function() Gui.Parent = CoreGui end) then
+	Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local Style = {
+	BgMain = Color3.fromRGB(12, 13, 17),
+	BgCard = Color3.fromRGB(19, 21, 27),
+	BgSoft = Color3.fromRGB(28, 31, 40),
+	Text = Color3.fromRGB(240, 242, 248),
+	Muted = Color3.fromRGB(165, 172, 188),
+	Accent = Palette.white,
+	On = Color3.fromRGB(34, 197, 94),
+	Off = Color3.fromRGB(72, 76, 88),
+	Font = Enum.Font.SourceSansBold
+}
+
+local function contrastText(col)
+	local lum = (col.R * 0.299) + (col.G * 0.587) + (col.B * 0.114)
+	return lum > 0.52 and Color3.fromRGB(14, 15, 19) or Color3.fromRGB(244, 246, 250)
+end
+
+local function round(obj, r)
+	Instance.new("UICorner", obj).CornerRadius = UDim.new(0, r or 10)
+	return obj
+end
+
+local syncList = {}
+local function onSync(fn) table.insert(syncList, fn) end
+
+local Toast = Instance.new("TextLabel", Gui)
+Toast.AnchorPoint = Vector2.new(1, 1)
+Toast.Position = UDim2.new(0.98, 0, 0.96, 0)
+Toast.Size = UDim2.new(0, 320, 0, 34)
+Toast.BackgroundColor3 = Style.BgCard
+Toast.BorderSizePixel = 0
+Toast.Font = Style.Font
+Toast.TextSize = 14
+Toast.TextColor3 = Style.Text
+Toast.TextXAlignment = Enum.TextXAlignment.Right
+Toast.Visible = false
+Toast.ZIndex = 160
+round(Toast, 9)
+Instance.new("UIPadding", Toast).PaddingRight = UDim.new(0, 12)
+Instance.new("UIPadding", Toast).PaddingLeft = UDim.new(0, 12)
+
+local toastToken = 0
+local function toast(msg)
+	if not Gui or not Gui.Parent then return end
+	toastToken += 1
+	local current = toastToken
+	Toast.Text = tostring(msg)
+	Toast.Visible = true
+	task.delay(2.2, function()
+		if toastToken == current and Toast and Toast.Parent then
+			Toast.Visible = false
+		end
+	end)
+end
+
+local function dragify(frame, handle, onTap)
+	local dragging, moved, inpObj, startInp, startPos = false, false, nil, nil, nil
+	handle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved, inpObj, startInp, startPos = true, false, inp, inp.Position, frame.Position
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp == inpObj and dragging then
+			dragging = false
+			inpObj = nil
+			if not moved and onTap then onTap() end
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if inp == inpObj and dragging and startInp and startPos then
+			local d = inp.Position - startInp
+			if d.Magnitude > 6 then moved = true end
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+end
+
+-- ==========================================
+-- 4. الزر العائم + زر الإعدادات + النافذة الرئيسية
+-- ==========================================
+local FloatBtn = round(Instance.new("TextButton", Gui), 15)
+FloatBtn.Position = UDim2.new(0.02, 0, 0.35, 0)
+FloatBtn.Size = UDim2.new(0, 66, 0, 66)
+FloatBtn.BackgroundColor3 = Style.BgCard
+FloatBtn.BorderSizePixel = 0
+FloatBtn.Font = Style.Font
+FloatBtn.Text = "y3z"
+FloatBtn.TextColor3 = Style.Text
+FloatBtn.TextSize = 18
+FloatBtn.Visible = false
+FloatBtn.ZIndex = 95
+
+local GearBtn = round(Instance.new("TextButton", FloatBtn), 12)
+GearBtn.Position = UDim2.new(0, -6, 0, -6)
+GearBtn.Size = UDim2.new(0, 23, 0, 23)
+GearBtn.BackgroundColor3 = Style.BgSoft
+GearBtn.Font = Style.Font
+GearBtn.Text = "⚙"
+GearBtn.TextColor3 = Style.Text
+GearBtn.TextSize = 12
+GearBtn.ZIndex = 96
+
+local QuickScaleBox = round(Instance.new("Frame", FloatBtn), 12)
+QuickScaleBox.Position = UDim2.new(1, 8, 0, 0)
+QuickScaleBox.Size = UDim2.new(0, 148, 0, 72)
+QuickScaleBox.BackgroundColor3 = Style.BgCard
+QuickScaleBox.BorderSizePixel = 0
+QuickScaleBox.Visible = false
+QuickScaleBox.ZIndex = 97
+
+local ScaleLbl = Instance.new("TextLabel", QuickScaleBox)
+ScaleLbl.Position = UDim2.new(0.06, 0, 0.06, 0)
+ScaleLbl.Size = UDim2.new(0.88, 0, 0, 20)
+ScaleLbl.BackgroundTransparency = 1
+ScaleLbl.Font = Style.Font
+ScaleLbl.TextSize = 13
+ScaleLbl.TextColor3 = Style.Text
+ScaleLbl.ZIndex = 98
+
+local PlusBtn = round(Instance.new("TextButton", QuickScaleBox), 6)
+PlusBtn.Position = UDim2.new(0.06, 0, 0.34, 0)
+PlusBtn.Size = UDim2.new(0.42, 0, 0, 20)
+PlusBtn.BackgroundColor3 = Style.BgSoft
+PlusBtn.Font = Style.Font
+PlusBtn.Text = "+"
+PlusBtn.TextColor3 = Style.Text
+PlusBtn.TextSize = 14
+PlusBtn.ZIndex = 98
+
+local MinusBtn = round(Instance.new("TextButton", QuickScaleBox), 6)
+MinusBtn.Position = UDim2.new(0.52, 0, 0.34, 0)
+MinusBtn.Size = UDim2.new(0.42, 0, 0, 20)
+MinusBtn.BackgroundColor3 = Style.BgSoft
+MinusBtn.Font = Style.Font
+MinusBtn.Text = "-"
+MinusBtn.TextColor3 = Style.Text
+MinusBtn.TextSize = 14
+MinusBtn.ZIndex = 98
+
+local ResetScaleBtn = round(Instance.new("TextButton", QuickScaleBox), 7)
+ResetScaleBtn.Position = UDim2.new(0.06, 0, 0.64, 0)
+ResetScaleBtn.Size = UDim2.new(0.88, 0, 0, 20)
+ResetScaleBtn.BackgroundColor3 = Style.BgSoft
+ResetScaleBtn.Font = Style.Font
+ResetScaleBtn.TextSize = 12
+ResetScaleBtn.TextColor3 = Style.Text
+ResetScaleBtn.ZIndex = 98
+
+GearBtn.MouseButton1Click:Connect(function() QuickScaleBox.Visible = not QuickScaleBox.Visible end)
+
+local MainWin = round(Instance.new("Frame", Gui), 15)
+MainWin.AnchorPoint = Vector2.new(0.5, 0.5)
+MainWin.Position = UDim2.new(0.5, 0, 0.5, 0)
+MainWin.Size = UDim2.new(0, 600, 0, 390)
+MainWin.BackgroundColor3 = Style.BgMain
+MainWin.BorderSizePixel = 0
+MainWin.Visible = false
+MainWin.ZIndex = 30
+
+local MainScale = Instance.new("UIScale", MainWin)
+local function applyScale(s)
+	Config.uiScale = math.clamp(tonumber(s) or 1, 0.4, 2.5)
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local fit = vp.X < 680 and math.clamp(vp.X / 660, 0.55, 0.92) or 1
+	MainScale.Scale = Config.uiScale * fit
+	ScaleLbl.Text = L("الحجم: ", "Scale: ") .. string.format("%.1fx", Config.uiScale)
+end
+applyScale(Config.uiScale)
+
+PlusBtn.MouseButton1Click:Connect(function() applyScale(Config.uiScale + 0.1) end)
+MinusBtn.MouseButton1Click:Connect(function() applyScale(Config.uiScale - 0.1) end)
+ResetScaleBtn.MouseButton1Click:Connect(function()
+	applyScale(1)
+	toast(L("تم إرجاع الحجم الطبيعي", "Scale reset to 1.0x"))
+end)
+onSync(function()
+	ScaleLbl.Text = L("الحجم: ", "Scale: ") .. string.format("%.1fx", Config.uiScale)
+	ResetScaleBtn.Text = L("حجم افتراضي (1.0x)", "Reset Scale (1.0x)")
+end)
+
+local TopBar = round(Instance.new("Frame", MainWin), 12)
+TopBar.Position = UDim2.new(0, 12, 0, 12)
+TopBar.Size = UDim2.new(1, -24, 0, 46)
+TopBar.BackgroundColor3 = Style.BgCard
+TopBar.BorderSizePixel = 0
+TopBar.ZIndex = 32
+dragify(MainWin, TopBar)
+
+local TopTitle = Instance.new("TextLabel", TopBar)
+TopTitle.Position = UDim2.new(0, 14, 0, 0)
+TopTitle.Size = UDim2.new(0.65, 0, 1, 0)
+TopTitle.BackgroundTransparency = 1
+TopTitle.Font = Style.Font
+TopTitle.Text = "y3z"
+TopTitle.TextColor3 = Style.Text
+TopTitle.TextSize = 18
+TopTitle.TextXAlignment = Enum.TextXAlignment.Left
+TopTitle.ZIndex = 33
+
+local CloseMain = round(Instance.new("TextButton", TopBar), 8)
+CloseMain.AnchorPoint = Vector2.new(1, 0.5)
+CloseMain.Position = UDim2.new(1, -10, 0.5, 0)
+CloseMain.Size = UDim2.new(0, 32, 0, 28)
+CloseMain.BackgroundColor3 = Color3.fromRGB(185, 38, 48)
+CloseMain.BorderSizePixel = 0
+CloseMain.Font = Style.Font
+CloseMain.Text = "X"
+CloseMain.TextColor3 = Style.Text
+CloseMain.TextSize = 14
+CloseMain.ZIndex = 33
+CloseMain.MouseButton1Click:Connect(function() MainWin.Visible = false end)
+
+dragify(FloatBtn, FloatBtn, function() MainWin.Visible = not MainWin.Visible end)
+
+UserInputService.InputBegan:Connect(function(inp, gp)
+	if not gp and inp.KeyCode == Enum.KeyCode.RightShift and FloatBtn.Visible then
+		MainWin.Visible = not MainWin.Visible
+	end
+end)
+
+local NavFrame = round(Instance.new("ScrollingFrame", MainWin), 12)
+NavFrame.Position = UDim2.new(0, 12, 0, 68)
+NavFrame.Size = UDim2.new(0, 152, 1, -80)
+NavFrame.BackgroundColor3 = Style.BgCard
+NavFrame.BorderSizePixel = 0
+NavFrame.ScrollBarThickness = 2
+NavFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+NavFrame.ZIndex = 32
+
+local NavLay = Instance.new("UIListLayout", NavFrame)
+NavLay.Padding = UDim.new(0, 6)
+NavLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+NavLay.SortOrder = Enum.SortOrder.LayoutOrder
+Instance.new("UIPadding", NavFrame).PaddingTop = UDim.new(0, 8)
+NavLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	NavFrame.CanvasSize = UDim2.new(0, 0, 0, NavLay.AbsoluteContentSize.Y + 16)
+end)
+
+local BodyFrame = round(Instance.new("Frame", MainWin), 12)
+BodyFrame.Position = UDim2.new(0, 174, 0, 68)
+BodyFrame.Size = UDim2.new(1, -186, 1, -80)
+BodyFrame.BackgroundColor3 = Style.BgCard
+BodyFrame.BorderSizePixel = 0
+BodyFrame.ZIndex = 32
+
+local tabs, pages, activeTab = {}, {}, 1
+local function selectTab(idx)
+	activeTab = idx
+	local fg = contrastText(Style.Accent)
+	for i, p in ipairs(pages) do
+		p.Visible = (i == idx)
+		local b = tabs[i]
+		if b then
+			b.BackgroundColor3 = (i == idx) and Style.Accent or Style.BgSoft
+			b.TextColor3 = (i == idx) and fg or Style.Text
+		end
+	end
+end
+
+local function makeTab(ar, en)
+	local b = round(Instance.new("TextButton", NavFrame), 9)
+	b.Size = UDim2.new(0.9, 0, 0, 34)
+	b.BackgroundColor3 = Style.BgSoft
+	b.BorderSizePixel = 0
+	b.Font = Style.Font
+	b.Text = L(ar, en)
+	b.TextColor3 = Style.Text
+	b.TextSize = 14.5
+	b.ZIndex = 33
+
+	local page = Instance.new("ScrollingFrame", BodyFrame)
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 2
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.Visible = false
+	page.ZIndex = 33
+
+	local lay = Instance.new("UIListLayout", page)
+	lay.Padding = UDim.new(0, 8)
+	lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	lay.SortOrder = Enum.SortOrder.LayoutOrder
+	Instance.new("UIPadding", page).PaddingTop = UDim.new(0, 10)
+	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 20)
+	end)
+
+	onSync(function() b.Text = L(ar, en) end)
+	local idx = #tabs + 1
+	b.MouseButton1Click:Connect(function() selectTab(idx) end)
+	table.insert(tabs, b)
+	table.insert(pages, page)
+	if idx == 1 then selectTab(1) end
+	return page
+end
+
+local function makeBtn(parent, ar, en, fn)
+	local btn = round(Instance.new("TextButton", parent), 10)
+	btn.Size = UDim2.new(0.94, 0, 0, 35)
+	btn.BackgroundColor3 = Style.BgSoft
+	btn.BorderSizePixel = 0
+	btn.Font = Style.Font
+	btn.Text = L(ar, en)
+	btn.TextColor3 = Style.Text
+	btn.TextSize = 14
+	btn.ZIndex = 34
+	onSync(function() btn.Text = L(ar, en) end)
+	btn.MouseButton1Click:Connect(function() pcall(fn) end)
+	return btn
+end
+
+local function makeSwitch(parent, ar, en, fn, onSyncCb, initVal)
+	local state = initVal == true
+	local btn = round(Instance.new("TextButton", parent), 10)
+	btn.Size = UDim2.new(0.94, 0, 0, 35)
+	btn.BackgroundColor3 = Style.BgSoft
+	btn.BorderSizePixel = 0
+	btn.Font = Style.Font
+	btn.Text = L(ar, en)
+	btn.TextColor3 = Style.Text
+	btn.TextSize = 14
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.ZIndex = 34
+	Instance.new("UIPadding", btn).PaddingLeft = UDim.new(0, 12)
+
+	local dot = round(Instance.new("Frame", btn), 99)
+	dot.AnchorPoint = Vector2.new(1, 0.5)
+	dot.Position = UDim2.new(1, -14, 0.5, 0)
+	dot.Size = UDim2.new(0, 15, 0, 15)
+	dot.BackgroundColor3 = state and Style.On or Style.Off
+	dot.BorderSizePixel = 0
+	dot.ZIndex = 35
+
+	onSync(function() btn.Text = L(ar, en) end)
+	local function sync(v)
+		state = v == true
+		dot.BackgroundColor3 = state and Style.On or Style.Off
+	end
+	if onSyncCb then onSyncCb(sync) end
+	btn.MouseButton1Click:Connect(function()
+		sync(not state)
+		pcall(function() fn(state) end)
+	end)
+	return btn, sync
+end
+
+local fills = {}
+local function makeSlider(parent, arPre, enPre, minV, maxV, initV, onChg, pos, size, z0, onSyncCb)
+	local val = math.clamp(tonumber(initV) or minV, minV, maxV)
+	local zb = z0 or 34
+	local box = round(Instance.new("Frame", parent), 10)
+	box.Position = pos or UDim2.new(0, 0, 0, 0)
+	box.Size = size or UDim2.new(0.94, 0, 0, 40)
+	box.BackgroundColor3 = Style.BgSoft
+	box.BorderSizePixel = 0
+	box.ZIndex = zb
+
+	local lbl = Instance.new("TextLabel", box)
+	lbl.Position = UDim2.new(0.04, 0, 0.08, 0)
+	lbl.Size = UDim2.new(0.92, 0, 0, 16)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Style.Font
+	lbl.TextSize = 13.5
+	lbl.TextColor3 = Style.Text
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = L(arPre, enPre) .. tostring(val)
+	lbl.ZIndex = zb + 1
+	onSync(function() lbl.Text = L(arPre, enPre) .. tostring(val) end)
+
+	local track = round(Instance.new("Frame", box), 99)
+	track.Position = UDim2.new(0.04, 0, 0.62, 0)
+	track.Size = UDim2.new(0.92, 0, 0, 8)
+	track.BackgroundColor3 = Style.BgMain
+	track.BorderSizePixel = 0
+	track.ZIndex = zb + 1
+
+	local fill = round(Instance.new("Frame", track), 99)
+	fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 1), 0, 1, 0)
+	fill.BackgroundColor3 = Style.Accent
+	fill.BorderSizePixel = 0
+	fill.ZIndex = zb + 2
+	table.insert(fills, fill)
+
+	if onSyncCb then
+		onSyncCb(function(newV)
+			val = math.clamp(math.floor((tonumber(newV) or minV) + 0.5), minV, maxV)
+			fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 1), 0, 1, 0)
+			lbl.Text = L(arPre, enPre) .. tostring(val)
+		end)
+	end
+
+	local drag = false
+	local function setX(x)
+		local r = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		val = math.floor(minV + r * (maxV - minV) + 0.5)
+		fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 1), 0, 1, 0)
+		lbl.Text = L(arPre, enPre) .. tostring(val)
+		if onChg then onChg(val) end
+	end
+
+	track.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			drag = true
+			setX(inp.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then drag = false end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if drag and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			setX(inp.Position.X)
+		end
+	end)
+end
+
+local accentPopBtns = {}
+local popScales = {}
+local function applyPopScale(w, s)
+	local sc = popScales[w]
+	if not sc then return end
+	sc.val = math.clamp(tonumber(s) or 1, 0.7, 1.5)
+	sc.ui.Scale = sc.val
+	if sc.lbl then sc.lbl.Text = string.format("%.1fx", sc.val) end
+end
+
+local function makePopWin(name, ar, en, pos, size, onClose)
+	local w = round(Instance.new("Frame", Gui), 12)
+	w.Name = name
+	w.Position = pos
+	w.Size = size
+	w.BackgroundColor3 = Style.BgMain
+	w.BorderSizePixel = 0
+	w.Visible = false
+	w.ZIndex = 80
+
+	local uiSc = Instance.new("UIScale", w)
+	uiSc.Scale = 1
+
+	local bar = round(Instance.new("Frame", w), 12)
+	bar.Size = UDim2.new(1, 0, 0, 28)
+	bar.BackgroundColor3 = Style.BgCard
+	bar.ZIndex = 81
+	dragify(w, bar)
+
+	local t = Instance.new("TextLabel", bar)
+	t.Position = UDim2.new(0, 10, 0, 0)
+	t.Size = UDim2.new(0.66, 0, 1, 0)
+	t.BackgroundTransparency = 1
+	t.TextColor3 = Style.Text
+	t.Font = Style.Font
+	t.TextSize = 14
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.ZIndex = 82
+	onSync(function() t.Text = L(ar, en) end)
+
+	local gear = round(Instance.new("TextButton", bar), 8)
+	gear.Position = UDim2.new(1, -58, 0, 0)
+	gear.Size = UDim2.new(0, 28, 1, 0)
+	gear.BackgroundColor3 = Style.BgSoft
+	gear.Text = "⚙"
+	gear.TextColor3 = Style.Text
+	gear.Font = Style.Font
+	gear.TextSize = 13
+	gear.ZIndex = 82
+
+	local menu = round(Instance.new("Frame", w), 9)
+	menu.Position = UDim2.new(1, -130, 0, 32)
+	menu.Size = UDim2.new(0, 124, 0, 72)
+	menu.BackgroundColor3 = Style.BgCard
+	menu.BorderSizePixel = 0
+	menu.Visible = false
+	menu.ZIndex = 92
+
+	local scLbl = Instance.new("TextLabel", menu)
+	scLbl.Position = UDim2.new(0.06, 0, 0.05, 0)
+	scLbl.Size = UDim2.new(0.88, 0, 0, 18)
+	scLbl.BackgroundTransparency = 1
+	scLbl.Font = Style.Font
+	scLbl.Text = "1.0x"
+	scLbl.TextColor3 = Style.Text
+	scLbl.TextSize = 12
+	scLbl.ZIndex = 93
+	popScales[w] = { ui = uiSc, val = 1, lbl = scLbl }
+
+	local pBtn = round(Instance.new("TextButton", menu), 6)
+	pBtn.Position = UDim2.new(0.06, 0, 0.34, 0)
+	pBtn.Size = UDim2.new(0.42, 0, 0, 18)
+	pBtn.BackgroundColor3 = Style.BgSoft
+	pBtn.Font = Style.Font
+	pBtn.Text = "+"
+	pBtn.TextColor3 = Style.Text
+	pBtn.TextSize = 13
+	pBtn.ZIndex = 93
+	pBtn.MouseButton1Click:Connect(function() applyPopScale(w, (popScales[w].val or 1) + 0.1) end)
+
+	local mBtn = round(Instance.new("TextButton", menu), 6)
+	mBtn.Position = UDim2.new(0.52, 0, 0.34, 0)
+	mBtn.Size = UDim2.new(0.42, 0, 0, 18)
+	mBtn.BackgroundColor3 = Style.BgSoft
+	mBtn.Font = Style.Font
+	mBtn.Text = "-"
+	mBtn.TextColor3 = Style.Text
+	mBtn.TextSize = 13
+	mBtn.ZIndex = 93
+	mBtn.MouseButton1Click:Connect(function() applyPopScale(w, (popScales[w].val or 1) - 0.1) end)
+
+	local rBtn = round(Instance.new("TextButton", menu), 6)
+	rBtn.Position = UDim2.new(0.06, 0, 0.64, 0)
+	rBtn.Size = UDim2.new(0.88, 0, 0, 18)
+	rBtn.BackgroundColor3 = Style.BgSoft
+	rBtn.Font = Style.Font
+	rBtn.TextSize = 11
+	rBtn.TextColor3 = Style.Text
+	rBtn.ZIndex = 93
+	onSync(function() rBtn.Text = L("إعادة ضبط (1.0x)", "Reset (1.0x)") end)
+	rBtn.MouseButton1Click:Connect(function()
+		applyPopScale(w, 1)
+		w.Position = pos
+	end)
+
+	gear.MouseButton1Click:Connect(function() menu.Visible = not menu.Visible end)
+
+	local x = round(Instance.new("TextButton", bar), 8)
+	x.Position = UDim2.new(1, -28, 0, 0)
+	x.Size = UDim2.new(0, 28, 1, 0)
+	x.BackgroundColor3 = Color3.fromRGB(185, 38, 48)
+	x.Text = "X"
+	x.TextColor3 = Style.Text
+	x.Font = Style.Font
+	x.TextSize = 12
+	x.ZIndex = 82
+	x.MouseButton1Click:Connect(function()
+		menu.Visible = false
+		w.Visible = false
+		if onClose then onClose() end
+	end)
+	return w
+end
+
+local function makePopBtn(parent, pos, size, bg, fg, tSize, fn, isAcc)
+	local b = round(Instance.new("TextButton", parent), 8)
+	b.Position = pos
+	b.Size = size
+	b.BackgroundColor3 = bg
+	b.TextColor3 = fg
+	b.Font = Style.Font
+	b.TextSize = tSize
+	b.ZIndex = 82
+	if isAcc then table.insert(accentPopBtns, b) end
+	if fn then b.MouseButton1Click:Connect(fn) end
+	return b
+end
+
+-- ==========================================
+-- 5. الطيران + Noclip + المركبات
+-- ==========================================
+local function getCar()
+	if Humanoid and Humanoid.SeatPart then
+		local seat = Humanoid.SeatPart
+		local model = seat:FindFirstAncestorOfClass("Model")
+		local root = (model and model.PrimaryPart) or seat
+		if root and root:IsA("BasePart") then return model, root, seat end
+	end
+	return nil, nil, nil
+end
+
+local function needCar(ar, en)
+	local m, r, s = getCar()
+	if not r then
+		toast(L(ar or "يجب أن تكون راكباً في مركبة أولاً", en or "You must be seated in a vehicle first"))
+		return nil, nil, nil
+	end
+	return m, r, s
+end
+
+local function antiAfkPulse()
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new(0, 0))
+	end)
+end
+
+local flyToggleBtn, flySpeedBox, noclipBtn = nil, nil, nil
+
+local function syncFlyGrid()
+	if flyToggleBtn then
+		flyToggleBtn.BackgroundColor3 = flyOn and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(147, 197, 253)
+		flyToggleBtn.TextColor3 = flyOn and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(15, 23, 42)
+		flyToggleBtn.Text = flyOn and L("إيقاف الطيران", "Click to Unfly") or L("تشغيل الطيران", "Click to Fly")
+	end
+	if noclipBtn then
+		noclipBtn.BackgroundColor3 = noclipOn and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(24, 24, 28)
+		noclipBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
+		noclipBtn.Text = noclipOn and L("Noclip: مفعل (اضغط للإيقاف)", "Noclip: ON (Click to OFF)") or L("Noclip: متوقف (اضغط للتفعيل)", "Noclip: OFF (Click to ON)")
+	end
+end
+
+local function setFly(on)
+	flyOn = on == true
+	if syncFly then syncFly(flyOn) end
+	if flyConn then flyConn:Disconnect() flyConn = nil end
+	if flyBV then flyBV:Destroy() flyBV = nil end
+	if flyBG then flyBG:Destroy() flyBG = nil end
+	if Humanoid then Humanoid.PlatformStand = false end
+	syncFlyGrid()
+	if not flyOn or not RootPart or not Humanoid then return end
+
+	Humanoid.PlatformStand = true
+	flyBV = Instance.new("BodyVelocity", RootPart)
+	flyBV.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+	flyBG = Instance.new("BodyGyro", RootPart)
+	flyBG.MaxTorque, flyBG.P = Vector3.new(1e6, 1e6, 1e6), 10000
+
+	flyConn = RunService.RenderStepped:Connect(function()
+		if not flyOn or not RootPart or not flyBV or not flyBG or not Humanoid then return end
+		local cam = workspace.CurrentCamera
+		local dir = Humanoid.MoveDirection
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+		if flyBoostY ~= 0 then dir += Vector3.new(0, flyBoostY, 0) end
+		if dir.Magnitude > 1 then dir = dir.Unit end
+		flyBV.Velocity = dir * (Config.flySpeed * 2.4)
+		if cam then flyBG.CFrame = CFrame.lookAt(RootPart.Position, RootPart.Position + cam.CFrame.LookVector) end
+	end)
+end
+
+local FlyWin = round(Instance.new("Frame", Gui), 8)
+FlyWin.Name = "FlyWin"
+FlyWin.Position = UDim2.new(0.18, 0, 0.36, 0)
+FlyWin.Size = UDim2.new(0, 256, 0, 134)
+FlyWin.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+FlyWin.BorderSizePixel = 0
+FlyWin.Visible = false
+FlyWin.ZIndex = 80
+
+local flyDrag = Instance.new("Frame", FlyWin)
+flyDrag.Size = UDim2.new(1, 0, 0, 10)
+flyDrag.BackgroundTransparency = 1
+flyDrag.ZIndex = 85
+dragify(FlyWin, flyDrag)
+
+local gBg, gDark, gLine = Color3.fromRGB(147, 197, 253), Color3.fromRGB(15, 23, 42), Color3.fromRGB(100, 116, 139)
+local function makeCell(pos, size, txt, tSize, fn)
+	local b = Instance.new("TextButton", FlyWin)
+	b.Position, b.Size = pos, size
+	b.BackgroundColor3, b.TextColor3 = gBg, gDark
+	b.BorderColor3, b.BorderSizePixel = gLine, 1
+	b.Font, b.Text, b.TextSize = Style.Font, txt, tSize
+	b.ZIndex = 83
+	if fn then fn(b) end
+	return b
+end
+
+makeCell(UDim2.new(0, 0, 0, 0), UDim2.new(0.18, 0, 0.25, 0), "X", 17, function(b)
+	b.MouseButton1Click:Connect(function() FlyWin.Visible = false setFly(false) end)
+end)
+makeCell(UDim2.new(0.18, 0, 0, 0), UDim2.new(0.18, 0, 0.25, 0), "-", 18, function(b)
+	b.MouseButton1Click:Connect(function()
+		Config.flySpeed = math.max(1, (tonumber(flySpeedBox.Text) or Config.flySpeed) - 5)
+		flySpeedBox.Text = tostring(Config.flySpeed)
+	end)
+end)
+makeCell(UDim2.new(0, 0, 0.25, 0), UDim2.new(0.18, 0, 0.25, 0), "UP", 13).AutoButtonColor = false
+makeCell(UDim2.new(0.18, 0, 0.25, 0), UDim2.new(0.18, 0, 0.25, 0), "+", 17, function(b)
+	b.MouseButton1Down:Connect(function() flyBoostY = 1 end)
+	b.MouseButton1Up:Connect(function() flyBoostY = 0 end)
+	b.MouseLeave:Connect(function() flyBoostY = 0 end)
+end)
+
+local flyTitleCell = Instance.new("TextLabel", FlyWin)
+flyTitleCell.Position = UDim2.new(0.36, 0, 0, 0)
+flyTitleCell.Size = UDim2.new(0.64, 0, 0.50, 0)
+flyTitleCell.BackgroundColor3, flyTitleCell.TextColor3 = gBg, gDark
+flyTitleCell.BorderColor3, flyTitleCell.BorderSizePixel = gLine, 1
+flyTitleCell.Font, flyTitleCell.TextSize, flyTitleCell.TextWrapped = Style.Font, 12, true
+flyTitleCell.Text = "واجهة الطيران • y3z"
+flyTitleCell.ZIndex = 82
+
+makeCell(UDim2.new(0, 0, 0.50, 0), UDim2.new(0.18, 0, 0.25, 0), "DOWN", 12).AutoButtonColor = false
+makeCell(UDim2.new(0.18, 0, 0.50, 0), UDim2.new(0.18, 0, 0.25, 0), "-", 18, function(b)
+	b.MouseButton1Down:Connect(function() flyBoostY = -1 end)
+	b.MouseButton1Up:Connect(function() flyBoostY = 0 end)
+	b.MouseLeave:Connect(function() flyBoostY = 0 end)
+end)
+
+flySpeedBox = Instance.new("TextBox", FlyWin)
+flySpeedBox.Position = UDim2.new(0.36, 0, 0.50, 0)
+flySpeedBox.Size = UDim2.new(0.18, 0, 0.25, 0)
+flySpeedBox.BackgroundColor3, flySpeedBox.TextColor3 = gBg, gDark
+flySpeedBox.BorderColor3, flySpeedBox.BorderSizePixel = gLine, 1
+flySpeedBox.Font, flySpeedBox.TextSize = Style.Font, 14
+flySpeedBox.Text = tostring(Config.flySpeed)
+flySpeedBox.ZIndex = 83
+flySpeedBox.FocusLost:Connect(function()
+	local n = tonumber(flySpeedBox.Text)
+	if n and n > 0 then Config.flySpeed = math.clamp(math.floor(n + 0.5), 1, 600) end
+	flySpeedBox.Text = tostring(Config.flySpeed)
+end)
+
+flyToggleBtn = makeCell(UDim2.new(0.54, 0, 0.50, 0), UDim2.new(0.46, 0, 0.25, 0), "تشغيل الطيران", 13, function(b)
+	b.MouseButton1Click:Connect(function() setFly(not flyOn) end)
+end)
+
+noclipBtn = round(Instance.new("TextButton", FlyWin), 6)
+noclipBtn.Position = UDim2.new(0, 0, 0.75, 0)
+noclipBtn.Size = UDim2.new(1, 0, 0.25, 0)
+noclipBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+noclipBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
+noclipBtn.BorderColor3, noclipBtn.BorderSizePixel = gLine, 1
+noclipBtn.Font, noclipBtn.TextSize = Style.Font, 13
+noclipBtn.ZIndex = 83
+noclipBtn.MouseButton1Click:Connect(function()
+	noclipOn = not noclipOn
+	syncFlyGrid()
+	toast(noclipOn and L("تم تفعيل Noclip", "Noclip Enabled") or L("تم إيقاف Noclip", "Noclip Disabled"))
+end)
+
+onSync(function()
+	flyTitleCell.Text = L("واجهة الطيران • y3z", "y3z FLY GUI")
+	syncFlyGrid()
+end)
+syncFlyGrid()
+
+-- التيربو (على الأرض فقط بدون فحص جدار)
+local TurboPresets = { weak = 70, medium = 125, strong = 195 }
+local turboBtns = {}
+local TurboWin = makePopWin("TurboWin", "التيربو", "Turbo", UDim2.new(0.65, 0, 0.34, 0), UDim2.new(0, 248, 0, 212), function()
+	autoTurboOn = false
+	if syncTurbo then syncTurbo(false) end
+end)
+
+local function isGrounded(root, model, seat)
+	if not root or root.CFrame.UpVector:Dot(Vector3.new(0, 1, 0)) < 0.78 then return false end
+	if math.abs(root.AssemblyLinearVelocity.Y) > 14 then return false end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ign = {}
+	if Character then table.insert(ign, Character) end
+	if model then table.insert(ign, model) end
+	if seat then table.insert(ign, seat) end
+	if waterDeck then table.insert(ign, waterDeck) end
+	params.FilterDescendantsInstances = ign
+	return workspace:Raycast(root.Position, Vector3.new(0, -5.2, 0), params) ~= nil
+end
+
+local function setTurboMode(mode, msg)
+	local pwr = TurboPresets[mode]
+	if not pwr then return end
+	Config.turboMode, Config.turboPower = mode, pwr
+	for k, btn in pairs(turboBtns) do
+		local sel = (k == mode)
+		btn.BackgroundColor3 = sel and Style.Accent or Style.BgSoft
+		btn.TextColor3 = sel and contrastText(Style.Accent) or Style.Text
+	end
+	if msg then toast(msg) end
+end
+
+local function fireTurbo(warn)
+	local m, r, s = needCar("يجب أن تكون راكباً في مركبة لتفعيل التيربو", "Sit in a vehicle to use Turbo")
+	if not r then return end
+	if not isGrounded(r, m, s) then
+		if warn then toast(L("التيربو يعمل على الأرض فقط ولا يعمل أثناء الطيران", "Turbo works on ground only, not in air")) end
+		return
+	end
+	local flat = Vector3.new(r.CFrame.LookVector.X, 0, r.CFrame.LookVector.Z)
+	if flat.Magnitude > 0.01 then
+		local u = flat.Unit
+		r.AssemblyLinearVelocity = Vector3.new(u.X * Config.turboPower, math.clamp(r.AssemblyLinearVelocity.Y, -20, 0), u.Z * Config.turboPower)
+	end
+end
+
+turboBtns.weak = makePopBtn(TurboWin, UDim2.new(0.05, 0, 0.17, 0), UDim2.new(0.285, 0, 0, 26), Style.BgSoft, Style.Text, 12, function()
+	setTurboMode("weak", L("قوة التيربو: ضعيف", "Turbo power: Weak"))
+end)
+turboBtns.medium = makePopBtn(TurboWin, UDim2.new(0.3575, 0, 0.17, 0), UDim2.new(0.285, 0, 0, 26), Style.BgSoft, Style.Text, 12, function()
+	setTurboMode("medium", L("قوة التيربو: متوسط", "Turbo power: Medium"))
+end)
+turboBtns.strong = makePopBtn(TurboWin, UDim2.new(0.665, 0, 0.17, 0), UDim2.new(0.285, 0, 0, 26), Style.BgSoft, Style.Text, 12, function()
+	setTurboMode("strong", L("قوة التيربو: قوي", "Turbo power: Strong"))
+end)
+
+local fireBtn = makePopBtn(TurboWin, UDim2.new(0.05, 0, 0.33, 0), UDim2.new(0.9, 0, 0, 28), Style.Accent, contrastText(Style.Accent), 14, function() fireTurbo(true) end, true)
+
+local autoBtn = makePopBtn(TurboWin, UDim2.new(0.05, 0, 0.51, 0), UDim2.new(0.58, 0, 0, 28), Style.BgSoft, Style.Text, 12.5, function()
+	if not autoTurboOn and not needCar("يجب أن تكون راكباً في مركبة لتفعيل التيربو التلقائي", "Sit in a vehicle for Auto Turbo") then return end
+	autoTurboOn = not autoTurboOn
+	autoTurboTimer = 0
+end)
+
+local intervalBox = round(Instance.new("TextBox", TurboWin), 8)
+intervalBox.Position = UDim2.new(0.65, 0, 0.51, 0)
+intervalBox.Size = UDim2.new(0.3, 0, 0, 28)
+intervalBox.BackgroundColor3 = Style.BgSoft
+intervalBox.Text = tostring(Config.turboInterval)
+intervalBox.TextColor3 = Style.Text
+intervalBox.Font = Style.Font
+intervalBox.TextSize = 13
+intervalBox.ZIndex = 82
+intervalBox.FocusLost:Connect(function()
+	local n = tonumber(intervalBox.Text)
+	if n and n > 0 then Config.turboInterval = math.clamp(n, 0.01, 60) end
+	intervalBox.Text = tostring(Config.turboInterval)
+end)
+
+local stopCarBtn = makePopBtn(TurboWin, UDim2.new(0.05, 0, 0.69, 0), UDim2.new(0.9, 0, 0, 30), Style.Off, Style.Text, 13, function()
+	autoTurboOn = false
+	local m, r, s = needCar("يجب أن تكون راكباً في مركبة لإيقافها", "Sit in a vehicle to stop it")
+	if not r then return end
+	if s and s:IsA("VehicleSeat") then s.Throttle, s.Steer, s.ThrottleFloat, s.SteerFloat = 0, 0, 0, 0 end
+	if m then
+		for _, p in ipairs(m:GetDescendants()) do
+			if p:IsA("BasePart") then p.AssemblyLinearVelocity, p.AssemblyAngularVelocity = Vector3.zero, Vector3.zero end
+		end
+	end
+	r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+	toast(L("تم إيقاف المركبة فوراً", "Vehicle stopped immediately"))
+end)
+
+local turboHint = Instance.new("TextLabel", TurboWin)
+turboHint.Position = UDim2.new(0.05, 0, 0.85, 0)
+turboHint.Size = UDim2.new(0.9, 0, 0, 24)
+turboHint.BackgroundTransparency = 1
+turboHint.TextColor3 = Style.Muted
+turboHint.Font = Style.Font
+turboHint.TextSize = 11.5
+turboHint.ZIndex = 82
+
+onSync(function()
+	turboBtns.weak.Text = L("ضعيف", "Weak")
+	turboBtns.medium.Text = L("متوسط", "Medium")
+	turboBtns.strong.Text = L("قوي", "Strong")
+	fireBtn.Text = L("تيربو", "Turbo")
+	autoBtn.Text = L("تيربو كل (ث)", "Auto Turbo (s)")
+	stopCarBtn.Text = L("إيقاف فوري للمركبة", "Emergency Stop Vehicle")
+	turboHint.Text = L("يعمل على الأرض فقط بدون طيران للأعلى", "Ground only; never launches upward")
+end)
+
+-- الترفيع
+local LiftWin = makePopWin("LiftWin", "الترفيع", "Wheelie Tilt", UDim2.new(0.65, 0, 0.62, 0), UDim2.new(0, 235, 0, 200), function()
+	liftOn = false
+	if liftGyro then liftGyro:Destroy() liftGyro = nil end
+	if syncLift then syncLift(false) end
+end)
+makeSlider(LiftWin, "درجة الترفيع (5-45): ", "Tilt Angle (5-45): ", 5, 45, Config.tiltAngle, function(v) Config.tiltAngle = v end, UDim2.new(0.05, 0, 0.18, 0), UDim2.new(0.9, 0, 0, 40), 82)
+local lBtn = makePopBtn(LiftWin, UDim2.new(0.05, 0, 0.43, 0), UDim2.new(0.43, 0, 0, 30), Style.BgSoft, Style.Text, 13, function() Config.tiltSide = -1 toast(L("جهة اليسار", "Left Side")) end)
+local rBtn = makePopBtn(LiftWin, UDim2.new(0.52, 0, 0.43, 0), UDim2.new(0.43, 0, 0, 30), Style.BgSoft, Style.Text, 13, function() Config.tiltSide = 1 toast(L("جهة اليمين", "Right Side")) end)
+local actLift = makePopBtn(LiftWin, UDim2.new(0.05, 0, 0.65, 0), UDim2.new(0.9, 0, 0, 32), Style.Accent, contrastText(Style.Accent), 13, function()
+	if not needCar("يجب أن تكون راكباً في مركبة لتفعيل الترفيع", "Sit in a vehicle to toggle tilt") then return end
+	liftOn = not liftOn
+	if not liftOn and liftGyro then liftGyro:Destroy() liftGyro = nil end
+	toast(liftOn and L("تم تفعيل الترفيع", "Tilt Enabled") or L("تم إيقاف الترفيع", "Tilt Disabled"))
+end, true)
+onSync(function()
+	lBtn.Text = L("يسار", "Left")
+	rBtn.Text = L("يمين", "Right")
+	actLift.Text = L("تفعيل / إيقاف الترفيع", "Toggle Tilt")
+end)
+
+-- مشي على سرعة محددة
+local FixedWin = makePopWin("FixedWin", "مشي على سرعة محددة", "Fixed Speed Drive", UDim2.new(0.42, 0, 0.22, 0), UDim2.new(0, 250, 0, 165), function()
+	fixedSpeedOn = false
+	if syncFixedSpeed then syncFixedSpeed(false) end
+end)
+makeSlider(FixedWin, "السرعة (10-220): ", "Speed (10-220): ", 10, 220, Config.cruiseSpeed, function(v) Config.cruiseSpeed = v end, UDim2.new(0.05, 0, 0.24, 0), UDim2.new(0.9, 0, 0, 44), 82)
+local fixBtn = makePopBtn(FixedWin, UDim2.new(0.05, 0, 0.60, 0), UDim2.new(0.9, 0, 0, 34), Style.Accent, contrastText(Style.Accent), 13, function()
+	if not fixedSpeedOn and not needCar("يجب أن تكون راكباً في مركبة لتفعيل المشي على سرعة محددة", "Sit in a vehicle for Fixed Speed") then return end
+	fixedSpeedOn = not fixedSpeedOn
+	toast(fixedSpeedOn and (L("تم تشغيل المشي على سرعة: ", "Fixed speed ON: ") .. tostring(Config.cruiseSpeed)) or L("تم إيقاف المشي على سرعة محددة", "Fixed speed OFF"))
+end, true)
+onSync(function() fixBtn.Text = L("تشغيل / إيقاف المشي بالسرعة", "Toggle Fixed Speed") end)
+
+-- مشي المركبة على الماء
+local function setWaterDeck(on)
+	if on and not needCar("يجب أن تكون راكباً في مركبة لتفعيل المشي على الماء", "Sit in a vehicle for Car Water Walk") then
+		waterCarOn = false
+		if syncWaterCar then syncWaterCar(false) end
+		return
+	end
+	waterCarOn = on == true
+	if syncWaterCar then syncWaterCar(waterCarOn) end
+	if waterCarOn and not waterDeck then
+		waterDeck = Instance.new("Part")
+		waterDeck.Name = "y3z_CarWaterDeck"
+		waterDeck.Size = Vector3.new(28, 1.5, 28)
+		waterDeck.Anchored, waterDeck.CanCollide = true, true
+		waterDeck.Transparency, waterDeck.Material = 0.8, Enum.Material.Glass
+		waterDeck.Color, waterDeck.Parent = Color3.fromRGB(220, 220, 226), workspace
+	elseif not waterCarOn and waterDeck then
+		waterDeck:Destroy()
+		waterDeck = nil
+	end
+end
+
+local WaterWin = makePopWin("WaterWin", "مشي المركبة على الماء", "Car Water Walk", UDim2.new(0.45, 0, 0.48, 0), UDim2.new(0, 230, 0, 125), function() setWaterDeck(false) end)
+local wBtn = makePopBtn(WaterWin, UDim2.new(0.06, 0, 0.36, 0), UDim2.new(0.88, 0, 0, 34), Style.Accent, contrastText(Style.Accent), 13, function()
+	setWaterDeck(not waterCarOn)
+	if waterCarOn then toast(L("تم تفعيل المشي على الماء للمركبة", "Car Water Walk Enabled")) end
+end, true)
+onSync(function() wBtn.Text = L("تفعيل / إيقاف المشي على الماء", "Toggle Car Water Walk") end)
+
+-- ==========================================
+-- 6. واجهة الشادرات + إخفاء الأسماء المخصصة بالماب + الألوان
+-- ==========================================
+local function getEff(cls, name)
+	local e = Lighting:FindFirstChild(name)
+	if not e then e = Instance.new(cls) e.Name, e.Parent = name, Lighting end
+	return e
+end
+
+local syncB, syncC, syncS, syncA = nil, nil, nil, nil
+local shaderBtns = {}
+
+local function applyShader(preset)
+	local bloom = getEff("BloomEffect", "y3z_ShaderBloom")
+	local cc = getEff("ColorCorrectionEffect", "y3z_ShaderCC")
+	local sun = getEff("SunRaysEffect", "y3z_ShaderSunRays")
+
+	Config.shaderPreset = preset or "off"
+	if preset == "off" then
+		bloom.Enabled, cc.Enabled, sun.Enabled = false, false, false
+		Lighting.GlobalShadows = false
+		Config.brightness, Config.contrast, Config.saturation, Config.ambient = 2, 0, 0, 120
+	elseif preset == "cinema" then
+		Lighting.GlobalShadows = true
+		Config.brightness, Config.contrast, Config.saturation, Config.ambient = 2.6, 24, 18, 95
+		bloom.Enabled, bloom.Intensity, bloom.Size = true, 0.55, 24
+		cc.Enabled, cc.TintColor = true, Color3.fromRGB(255, 242, 224)
+		sun.Enabled, sun.Intensity = true, 0.16
+	elseif preset == "neon" then
+		Lighting.GlobalShadows = true
+		Config.brightness, Config.contrast, Config.saturation, Config.ambient = 2.1, 32, 45, 70
+		bloom.Enabled, bloom.Intensity, bloom.Size = true, 1.15, 34
+		cc.Enabled, cc.TintColor = true, Color3.fromRGB(215, 232, 255)
+		sun.Enabled = false
+	elseif preset == "vivid" then
+		Lighting.GlobalShadows = true
+		Config.brightness, Config.contrast, Config.saturation, Config.ambient = 3.2, 18, 30, 165
+		bloom.Enabled, bloom.Intensity, bloom.Size = true, 0.45, 18
+		cc.Enabled, cc.TintColor = true, Color3.fromRGB(255, 252, 246)
+		sun.Enabled, sun.Intensity = true, 0.22
+	end
+
+	Lighting.Brightness = Config.brightness
+	Lighting.Ambient = Color3.fromRGB(Config.ambient, Config.ambient, Config.ambient)
+	cc.Contrast = Config.contrast / 100
+	cc.Saturation = Config.saturation / 100
+
+	if syncB then syncB(Config.brightness) end
+	if syncC then syncC(Config.contrast) end
+	if syncS then syncS(Config.saturation) end
+	if syncA then syncA(Config.ambient) end
+
+	for k, btn in pairs(shaderBtns) do
+		local sel = (k == preset)
+		btn.BackgroundColor3 = sel and Style.Accent or Style.BgSoft
+		btn.TextColor3 = sel and contrastText(Style.Accent) or Style.Text
+	end
+end
+
+local ShadersWin = makePopWin("ShadersWin", "واجهة الشادرات", "Shaders Studio", UDim2.new(0.24, 0, 0.14, 0), UDim2.new(0, 272, 0, 316), function()
+	if syncShaders then syncShaders(false) end
+end)
+
+local sPresets = {
+	{ key = "cinema", ar = "سينمائي", en = "Cinema", x = 0.04, y = 0.11 },
+	{ key = "neon", ar = "نيون ليلي", en = "Neon Night", x = 0.52, y = 0.11 },
+	{ key = "vivid", ar = "مشرق رهيب", en = "Ultra Vivid", x = 0.04, y = 0.215 },
+	{ key = "off", ar = "إيقاف الشادرات", en = "Shaders OFF", x = 0.52, y = 0.215 }
+}
+for _, sp in ipairs(sPresets) do
+	local b = makePopBtn(ShadersWin, UDim2.new(sp.x, 0, sp.y, 0), UDim2.new(0.44, 0, 0, 26), Style.BgSoft, Style.Text, 12, function()
+		applyShader(sp.key)
+		toast(L("تم تطبيق الشادر: ", "Shader applied: ") .. L(sp.ar, sp.en))
+	end)
+	shaderBtns[sp.key] = b
+	onSync(function() b.Text = L(sp.ar, sp.en) end)
+end
+
+makeSlider(ShadersWin, "السطوع (0-10): ", "Brightness (0-10): ", 0, 10, Config.brightness, function(v)
+	Config.brightness = v
+	Lighting.Brightness = v
+end, UDim2.new(0.04, 0, 0.33, 0), UDim2.new(0.92, 0, 0, 38), 82, function(s) syncB = s end)
+
+makeSlider(ShadersWin, "التباين (-50 إلى 100): ", "Contrast (-50 to 100): ", -50, 100, Config.contrast, function(v)
+	Config.contrast = v
+	getEff("ColorCorrectionEffect", "y3z_ShaderCC").Contrast = v / 100
+end, UDim2.new(0.04, 0, 0.475, 0), UDim2.new(0.92, 0, 0, 38), 82, function(s) syncC = s end)
+
+makeSlider(ShadersWin, "التشبع اللوني (-100 إلى 100): ", "Saturation (-100 to 100): ", -100, 100, Config.saturation, function(v)
+	Config.saturation = v
+	getEff("ColorCorrectionEffect", "y3z_ShaderCC").Saturation = v / 100
+end, UDim2.new(0.04, 0, 0.62, 0), UDim2.new(0.92, 0, 0, 38), 82, function(s) syncS = s end)
+
+makeSlider(ShadersWin, "إضاءة الظلال (0-255): ", "Ambient (0-255): ", 0, 255, Config.ambient, function(v)
+	Config.ambient = v
+	Lighting.Ambient = Color3.fromRGB(v, v, v)
+end, UDim2.new(0.04, 0, 0.765, 0), UDim2.new(0.92, 0, 0, 38), 82, function(s) syncA = s end)
+
+-- إخفاء أسماء اللاعبين المخصصة في الماب
+local hideTagsOn = false
+local tagCache = {}
+
+local function applyMapPlayerTagsHide(hide)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				if hide then
+					if not tagCache[hum] then
+						tagCache[hum] = { d = hum.DisplayName, n = hum.NameDisplayDistance, h = hum.HealthDisplayDistance }
+					end
+					hum.DisplayName, hum.NameDisplayDistance, hum.HealthDisplayDistance = " ", 0, 0
+				elseif tagCache[hum] then
+					hum.DisplayName, hum.NameDisplayDistance, hum.HealthDisplayDistance = tagCache[hum].d, tagCache[hum].n, tagCache[hum].h
+					tagCache[hum] = nil
+				end
+			end
+			for _, obj in ipairs(p.Character:GetDescendants()) do
+				if (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")) and not obj:IsDescendantOf(Gui) then
+					if hide then
+						if tagCache[obj] == nil then tagCache[obj] = obj.Enabled end
+						obj.Enabled = false
+					elseif tagCache[obj] ~= nil then
+						obj.Enabled = tagCache[obj]
+						tagCache[obj] = nil
+					end
+				end
+			end
+		end
+	end
+end
+
+local cKeys = {"white", "black", "cyan", "red", "green", "gold", "blue", "purple", "orange"}
+local themeBtns = {}
+local function applyTheme(k)
+	local col = Palette[k]
+	if not col then return end
+	Config.themeKey, Style.Accent = k, col
+	local fg = contrastText(col)
+	for _, b in ipairs(accentPopBtns) do b.BackgroundColor3, b.TextColor3 = col, fg end
+	for _, f in ipairs(fills) do f.BackgroundColor3 = col end
+	for tk, b in pairs(themeBtns) do
+		local sel = (tk == k)
+		b.BackgroundColor3, b.TextColor3 = sel and col or Style.BgSoft, sel and fg or Style.Text
+	end
+	for m, b in pairs(turboBtns) do
+		if m == Config.turboMode then b.BackgroundColor3, b.TextColor3 = col, fg end
+	end
+	for sp, b in pairs(shaderBtns) do
+		if sp == Config.shaderPreset then b.BackgroundColor3, b.TextColor3 = col, fg end
+	end
+	selectTab(activeTab)
+end
+
+local ThemeWin = makePopWin("ThemeWin", "لون الواجهة", "UI Theme Picker", UDim2.new(0.22, 0, 0.16, 0), UDim2.new(0, 240, 0, 195), function()
+	if syncTheme then syncTheme(false) end
+end)
+for i, k in ipairs(cKeys) do
+	local ci, ri = (i - 1) % 3, math.floor((i - 1) / 3)
+	themeBtns[k] = makePopBtn(ThemeWin, UDim2.new(0.05 + ci * 0.31, 0, 0.18 + ri * 0.22, 0), UDim2.new(0.29, 0, 0, 28), Style.BgSoft, Style.Text, 12, function()
+		applyTheme(k)
+		toast(L("تم تغيير لون الواجهة إلى: ", "Theme changed to: ") .. colorName(k))
+	end)
+end
+onSync(function()
+	for k, b in pairs(themeBtns) do b.Text = colorName(k) end
+end)
+
+-- ==========================================
+-- 7. التبويبات
+-- ==========================================
+local HomePage = makeTab("الرئيسية", "Home")
+local MovePage = makeTab("الحركة", "Movement")
+local CarPage = makeTab("المركبات", "Vehicles")
+local ToolPage = makeTab("أدوات", "Tools")
+local VisPage = makeTab("البصرية", "Visuals")
+local SetPage = makeTab("الإعدادات", "Settings")
+
+local NoteBanner = round(Instance.new("Frame", HomePage), 12)
+NoteBanner.Size = UDim2.new(0.94, 0, 0, 62)
+NoteBanner.BackgroundColor3 = Style.BgSoft
+NoteBanner.BorderSizePixel = 0
+NoteBanner.ZIndex = 34
+
+local BannerText = Instance.new("TextLabel", NoteBanner)
+BannerText.Position = UDim2.new(0.04, 0, 0.08, 0)
+BannerText.Size = UDim2.new(0.92, 0, 0.84, 0)
+BannerText.BackgroundTransparency = 1
+BannerText.Font = Style.Font
+BannerText.TextSize = 14
+BannerText.TextColor3 = Style.Text
+BannerText.TextWrapped = true
+BannerText.ZIndex = 35
+onSync(function()
+	BannerText.Text = L(
+		"مرحبا بك في سكربت y3z النسخة التجريبية لاي إبلاغ عن اي مشكلة تواجهك توجه للدسكورد",
+		"Welcome to the Y3Z script beta version. For any issues you encounter, please contact us on Discord"
+	)
+end)
+
+makeBtn(HomePage, "نسخ رابط الديسكورد", "Copy Discord Link", function()
+	if setclipboard then setclipboard(DiscordLink) end
+	toast(L("تم نسخ رابط الديسكورد", "Discord link copied"))
+end)
+makeBtn(HomePage, "إعادة دخول السيرفر (Rejoin)", "Rejoin Server", function()
+	toast(L("جاري إعادة الدخول...", "Rejoining server..."))
+	TeleportService:Teleport(game.PlaceId, LocalPlayer)
+end)
+
+-- الحركة
+makeSwitch(MovePage, "تفعيل سرعة المشي", "Enable WalkSpeed", function(on)
+	speedOn = on
+	if Humanoid and not on then Humanoid.WalkSpeed = 16 end
+end, function(s) syncSpeed = s end)
+makeSlider(MovePage, "عداد السرعة: ", "WalkSpeed: ", 16, 180, Config.speed, function(v) Config.speed = v end)
+
+makeSwitch(MovePage, "تفعيل القفزة", "Enable JumpPower", function(on)
+	jumpOn = on
+	if Humanoid and not on then Humanoid.JumpPower = 50 end
+end, function(s) syncJump = s end)
+makeSlider(MovePage, "عداد القفز: ", "JumpPower: ", 50, 250, Config.jump, function(v) Config.jump = v end)
+
+makeSwitch(MovePage, "قفز لا نهائي (Infinite Jump)", "Infinite Jump", function(on) infJumpOn = on end, function(s) syncInfJump = s end)
+UserInputService.JumpRequest:Connect(function()
+	if infJumpOn and Humanoid then Humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+makeBtn(MovePage, "إعادة السرعة الطبيعية والنطة", "Reset Speed, Jump & All", function()
+	speedOn, jumpOn, liftOn, infJumpOn, noclipOn = false, false, false, false, false
+	fixedSpeedOn, autoTurboOn, waterCarOn = false, false, false
+	syncFlyGrid()
+	if liftGyro then liftGyro:Destroy() liftGyro = nil end
+	for _, fn in ipairs({ syncSpeed, syncJump, syncInfJump, syncTurbo, syncLift, syncFixedSpeed, syncWaterCar }) do
+		if fn then fn(false) end
+	end
+	if Humanoid then Humanoid.WalkSpeed, Humanoid.JumpPower, Humanoid.PlatformStand, Humanoid.Sit = 16, 50, false, false end
+	toast(L("تمت إعادة السرعة الطبيعية والنطة ", "Reset speed, jump, and all states"))
+end)
+
+-- المركبات
+makeSwitch(CarPage, "التيربو", "Turbo", function(on)
+	if on and not needCar("يجب أن تكون راكباً في مركبة لفتح التيربو", "Sit in a vehicle to open Turbo") then
+		if syncTurbo then syncTurbo(false) end
+		TurboWin.Visible = false
+		return
+	end
+	TurboWin.Visible = on
+	if not on then autoTurboOn = false end
+end, function(s) syncTurbo = s end)
+
+makeSwitch(CarPage, "الترفيع", "Wheelie Tilt", function(on)
+	if on and not needCar("يجب أن تكون راكباً في مركبة لفتح الترفيع", "Sit in a vehicle to open Tilt") then
+		if syncLift then syncLift(false) end
+		LiftWin.Visible = false
+		return
+	end
+	LiftWin.Visible = on
+	if not on then liftOn = false if liftGyro then liftGyro:Destroy() liftGyro = nil end end
+end, function(s) syncLift = s end)
+
+makeSwitch(CarPage, "مشي على سرعة محددة", "Fixed Speed Drive", function(on)
+	if on and not needCar("يجب أن تكون راكباً في مركبة لفتح المشي على سرعة محددة", "Sit in a vehicle to open Fixed Speed") then
+		if syncFixedSpeed then syncFixedSpeed(false) end
+		FixedWin.Visible = false
+		return
+	end
+	FixedWin.Visible = on
+	if not on then fixedSpeedOn = false end
+end, function(s) syncFixedSpeed = s end)
+
+makeSwitch(CarPage, "مشي المركبة على الماء", "Car Water Walk", function(on)
+	if on and not needCar("يجب أن تكون راكباً في مركبة لتفعيل المشي على الماء", "Sit in a vehicle to open Car Water Walk") then
+		if syncWaterCar then syncWaterCar(false) end
+		WaterWin.Visible = false
+		return
+	end
+	WaterWin.Visible = on
+	if not on then setWaterDeck(false) end
+end, function(s) syncWaterCar = s end)
+
+makeBtn(CarPage, "النزول من المقعد / المركبة", "Exit Seat / Vehicle", function()
+	if Humanoid then Humanoid.Sit = false end
+end)
+
+-- أدوات
+local savedCF = nil
+makeSwitch(ToolPage, "الطيران + Noclip", "Fly GUI + Noclip", function(on)
+	FlyWin.Visible = on
+	if not on then setFly(false) end
+end, function(s) syncFly = s end)
+
+makeSwitch(ToolPage, "مضاد AFK تلقائي (Anti-AFK)", "Auto Anti-AFK", function(on)
+	antiAfkOn = on
+	antiAfkTimer = 0
+	if on then antiAfkPulse() end
+	toast(on and L("تم تشغيل Anti-AFK التلقائي", "Auto Anti-AFK enabled") or L("تم إيقاف Anti-AFK", "Auto Anti-AFK disabled"))
+end, function(s) syncAntiAfk = s end, true)
+
+makeBtn(ToolPage, "حفظ موقعي الحالي", "Save Position", function()
+	if RootPart then savedCF = RootPart.CFrame toast(L("تم حفظ الموقع", "Position saved")) end
+end)
+makeBtn(ToolPage, "انتقال للموقع المحفوظ", "Teleport to Saved Pos", function()
+	if RootPart and savedCF then RootPart.CFrame = savedCF toast(L("تم الانتقال للموقع المحفوظ", "Teleported to saved position"))
+	else toast(L("احفظ موقعاً أولاً", "Save a position first")) end
+end)
+
+-- الرؤية
+makeSwitch(VisPage, "الشادرات", "Open Shaders Window", function(on)
+	ShadersWin.Visible = on
+end, function(s) syncShaders = s end)
+
+makeSwitch(VisPage, "إخفاء أسماء اللاعبين واللفل وكل شي", "Hide All Player Tags & Level", function(on)
+	hideTagsOn = on
+	applyMapPlayerTagsHide(on)
+	toast(on and L("تم إخفاء أسماء اللاعبين بالماب", "Player map tags hidden") or L("تم إظهار أسماء اللاعبين بالماب", "Player map tags restored"))
+end)
+
+makeSlider(VisPage, "زاوية الكاميرا (FOV): ", "Camera FOV: ", 50, 110, 70, function(v)
+	if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = v end
+end)
+
+-- الإعدادات
+makeBtn(SetPage, "اللغة: عربي", "Language: Arabic (عربي)", function()
+	Config.lang = "ar"
+	for _, fn in ipairs(syncList) do pcall(fn) end
+	toast("تم التبديل إلى اللغة العربية")
+end)
+makeBtn(SetPage, "اللغة: English", "Language: English (إنجليزي)", function()
+	Config.lang = "en"
+	for _, fn in ipairs(syncList) do pcall(fn) end
+	toast("Language switched to English")
+end)
+makeSwitch(SetPage, "فتح واجهة اختيار لون الواجهة", "Open UI Theme Picker Window", function(on)
+	ThemeWin.Visible = on
+end, function(s) syncTheme = s end)
+
+-- ==========================================
+-- 8. الحلقة الرئيسية الخفيفة
+-- ==========================================
+LocalPlayer.Idled:Connect(function()
+	if antiAfkOn then antiAfkPulse() end
+end)
+
+RunService.Stepped:Connect(function()
+	if (flyOn or noclipOn) and Character then
+		for _, p in ipairs(Character:GetDescendants()) do
+			if p:IsA("BasePart") then p.CanCollide = false end
+		end
+	end
+end)
+
+local tagTick = 0
+RunService.Heartbeat:Connect(function(dt)
+	if antiAfkOn then
+		antiAfkTimer += dt
+		if antiAfkTimer >= 45 then antiAfkTimer = 0 antiAfkPulse() end
+	end
+
+	if Humanoid then
+		if speedOn then Humanoid.WalkSpeed = Config.speed end
+		if jumpOn then Humanoid.UseJumpPower, Humanoid.JumpPower = true, Config.jump end
+	end
+
+	local _, carRoot = getCar()
+
+	if autoTurboOn then
+		if not carRoot then
+			autoTurboOn = false
+			if syncTurbo then syncTurbo(false) end
+		else
+			autoTurboTimer += dt
+			if autoTurboTimer >= Config.turboInterval then
+				autoTurboTimer %= Config.turboInterval
+				fireTurbo(false)
+			end
+		end
+	end
+
+	if liftOn and carRoot then
+		if not liftGyro or liftGyro.Parent ~= carRoot then
+			if liftGyro then liftGyro:Destroy() end
+			liftGyro = Instance.new("BodyGyro", carRoot)
+			liftGyro.MaxTorque, liftGyro.P, liftGyro.D = Vector3.new(2e5, 0, 2e5), 6500, 550
+		end
+		local _, yaw = carRoot.CFrame:ToEulerAnglesYXZ()
+		liftGyro.CFrame = CFrame.new(carRoot.Position) * CFrame.Angles(0, yaw, math.rad(Config.tiltAngle * Config.tiltSide))
+	elseif liftGyro then
+		liftGyro:Destroy()
+		liftGyro = nil
+	end
+
+	if fixedSpeedOn and carRoot then
+		local flat = Vector3.new(carRoot.CFrame.LookVector.X, 0, carRoot.CFrame.LookVector.Z)
+		if flat.Magnitude > 0.01 then
+			local u = flat.Unit
+			local v = carRoot.AssemblyLinearVelocity
+			if Vector3.new(v.X, 0, v.Z).Magnitude > 1.5 then
+				carRoot.AssemblyLinearVelocity = Vector3.new(u.X * Config.cruiseSpeed, v.Y, u.Z * Config.cruiseSpeed)
+			end
+		end
+	end
+
+	if waterCarOn and carRoot and waterDeck then
+		waterDeck.CFrame = CFrame.new(carRoot.Position.X, -0.5, carRoot.Position.Z)
+	end
+
+	if hideTagsOn then
+		tagTick += dt
+		if tagTick >= 0.6 then tagTick = 0 pcall(function() applyMapPlayerTagsHide(true) end) end
+	end
+
+	if RootPart and RootPart.Position.Y < -60 then
+		RootPart.CFrame, RootPart.AssemblyLinearVelocity = CFrame.new(0, 30, 0), Vector3.zero
+	end
+end)
+
+for _, fn in ipairs(syncList) do pcall(fn) end
+setTurboMode(Config.turboMode, nil)
+applyTheme(Config.themeKey)
+
+-- ==========================================
+-- 9. شاشة التحميل (0% -> 100%) ثم اختيار اللغة
+-- ==========================================
+local BootBox = round(Instance.new("Frame", Gui), 14)
+BootBox.AnchorPoint = Vector2.new(0.5, 0.5)
+BootBox.Position = UDim2.new(0.5, 0, 0.5, 0)
+BootBox.Size = UDim2.new(0, 340, 0, 175)
+BootBox.BackgroundColor3 = Style.BgMain
+BootBox.BorderSizePixel = 0
+BootBox.ZIndex = 150
+
+local BootTitle = Instance.new("TextLabel", BootBox)
+BootTitle.Position = UDim2.new(0.06, 0, 0.14, 0)
+BootTitle.Size = UDim2.new(0.88, 0, 0, 28)
+BootTitle.BackgroundTransparency = 1
+BootTitle.Font = Style.Font
+BootTitle.Text = "y3z • Loading 0%"
+BootTitle.TextColor3 = Style.Text
+BootTitle.TextSize = 15
+BootTitle.ZIndex = 151
+
+local BootBarBg = round(Instance.new("Frame", BootBox), 99)
+BootBarBg.Position = UDim2.new(0.08, 0, 0.36, 0)
+BootBarBg.Size = UDim2.new(0.84, 0, 0, 14)
+BootBarBg.BackgroundColor3 = Style.BgSoft
+BootBarBg.BorderSizePixel = 0
+BootBarBg.ZIndex = 151
+
+local BootBarFill = round(Instance.new("Frame", BootBarBg), 99)
+BootBarFill.Size = UDim2.new(0, 0, 1, 0)
+BootBarFill.BackgroundColor3 = Style.Accent
+BootBarFill.BorderSizePixel = 0
+BootBarFill.ZIndex = 152
+
+local EnLaunchBtn = round(Instance.new("TextButton", BootBox), 9)
+EnLaunchBtn.Position = UDim2.new(0.08, 0, 0.58, 0)
+EnLaunchBtn.Size = UDim2.new(0.40, 0, 0, 40)
+EnLaunchBtn.BackgroundColor3 = Style.BgSoft
+EnLaunchBtn.BorderSizePixel = 0
+EnLaunchBtn.Font = Style.Font
+EnLaunchBtn.Text = "انقليزي (English)"
+EnLaunchBtn.TextColor3 = Style.Text
+EnLaunchBtn.TextSize = 13.5
+EnLaunchBtn.Visible = false
+EnLaunchBtn.ZIndex = 151
+
+local ArLaunchBtn = round(Instance.new("TextButton", BootBox), 9)
+ArLaunchBtn.Position = UDim2.new(0.52, 0, 0.58, 0)
+ArLaunchBtn.Size = UDim2.new(0.40, 0, 0, 40)
+ArLaunchBtn.BackgroundColor3 = Style.BgSoft
+ArLaunchBtn.BorderSizePixel = 0
+ArLaunchBtn.Font = Style.Font
+ArLaunchBtn.Text = "عربي (Arabic)"
+ArLaunchBtn.TextColor3 = Style.Text
+ArLaunchBtn.TextSize = 13.5
+ArLaunchBtn.Visible = false
+ArLaunchBtn.ZIndex = 151
+
+local function activateWithLang(chosenLang)
+	Config.lang = chosenLang
+	for _, fn in ipairs(syncList) do pcall(fn) end
+	applyTheme(Config.themeKey)
+	BootBox.Visible = false
+	FloatBtn.Visible = true
+	MainWin.Visible = true
+end
+
+EnLaunchBtn.MouseButton1Click:Connect(function() activateWithLang("en") end)
+ArLaunchBtn.MouseButton1Click:Connect(function() activateWithLang("ar") end)
+
+task.spawn(function()
+	for pct = 10, 100, 10 do
+		BootBarFill.Size = UDim2.new(pct / 100, 0, 1, 0)
+		BootTitle.Text = "y3z • Loading " .. pct .. "%"
+		task.wait(0.05)
+	end
+	BootBarFill.Size = UDim2.new(1, 0, 1, 0)
+	BootTitle.Text = "y3z • 100%"
+	EnLaunchBtn.Visible = true
+	ArLaunchBtn.Visible = true
+end)
