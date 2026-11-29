@@ -12,7 +12,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
-local DiscordLink = "https://discord.gg/7pMkmGYHAE"
+local DiscordLink = "https://discord.gg/T6SKS9FH"
 
 -- ==========================================
 -- 1. التحقق من الماب (عالم المملكة / Kingdom World فقط)
