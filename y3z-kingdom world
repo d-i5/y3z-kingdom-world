@@ -1,3 +1,136 @@
+-- =========================================================
+-- y3z | Key System (نظام المفتاح مع صلاحية 48 ساعة)
+-- المفتاح: y3z_kingdom_world_2027
+-- =========================================================
+do
+    local correctKey = "y3z_kingdom_world_2027"
+    local expirySeconds = 48 * 60 * 60 -- 48 ساعة
+    local saveFile = "y3z_key_timestamp.txt" -- اسم الملف الذي سيتم حفظ الوقت فيه
+    local currentTime = os.time()
+    local isKeyValid = false
+
+    -- التحقق مما إذا كان المفتاح محفوظاً ولم تنتهي صلاحيته
+    if isfile and readfile then
+        local success, content = pcall(function() return readfile(saveFile) end)
+        if success and content and tonumber(content) then
+            local savedTime = tonumber(content)
+            -- إذا كان الوقت المنقضي أقل من 48 ساعة
+            if (currentTime - savedTime) < expirySeconds then
+                isKeyValid = true
+            end
+        end
+    end
+
+    -- إذا كان المفتاح صالحاً، لا تظهر النافذة
+    if not isKeyValid then
+        local CoreGuiService = game:GetService("CoreGui")
+        local PlayersService = game:GetService("Players")
+
+        local KeyGui = Instance.new("ScreenGui")
+        KeyGui.Name = "y3z_KeySystem"
+        KeyGui.ResetOnSpawn = false
+        KeyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        KeyGui.DisplayOrder = 1000000
+
+        local ok = pcall(function()
+            KeyGui.Parent = CoreGuiService
+        end)
+        if not ok then
+            KeyGui.Parent = PlayersService.LocalPlayer:WaitForChild("PlayerGui")
+        end
+
+        local KeyFrame = Instance.new("Frame", KeyGui)
+        KeyFrame.Size = UDim2.new(0, 320, 0, 200)
+        KeyFrame.Position = UDim2.new(0.5, -160, 0.5, -100)
+        KeyFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+        KeyFrame.BorderSizePixel = 0
+        KeyFrame.Active = true
+        KeyFrame.Draggable = true
+
+        local KeyCorner = Instance.new("UICorner", KeyFrame)
+        KeyCorner.CornerRadius = UDim.new(0, 12)
+
+        local Title = Instance.new("TextLabel", KeyFrame)
+        Title.Size = UDim2.new(1, 0, 0, 28)
+        Title.Position = UDim2.new(0, 0, 0, 10)
+        Title.BackgroundTransparency = 1
+        Title.Text = "y3z | أدخل المفتاح للمتابعة"
+        Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+        Title.Font = Enum.Font.SourceSansBold
+        Title.TextSize = 18
+
+        local KeyHint = Instance.new("TextLabel", KeyFrame)
+        KeyHint.Size = UDim2.new(1, 0, 0, 20)
+        KeyHint.Position = UDim2.new(0, 0, 0, 36)
+        KeyHint.BackgroundTransparency = 1
+        KeyHint.Text = "تحصل على المفتاح من سيرفر الديسكورد"
+        KeyHint.TextColor3 = Color3.fromRGB(200, 200, 200)
+        KeyHint.Font = Enum.Font.SourceSans
+        KeyHint.TextSize = 14
+
+        local KeyInput = Instance.new("قم بوضع المفتاح", KeyFrame)
+        KeyInput.Size = UDim2.new(1, -40, 0, 40)
+        KeyInput.Position = UDim2.new(0, 20, 0, 62)
+        KeyInput.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
+        KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+        KeyInput.PlaceholderText = "ضع المفتاح هنا..."
+        KeyInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
+        KeyInput.Font = Enum.Font.SourceSans
+        KeyInput.TextSize = 17
+        KeyInput.ClearTextOnFocus = false
+
+        local InputCorner = Instance.new("UICorner", KeyInput)
+        InputCorner.CornerRadius = UDim.new(0, 7)
+
+        local SubmitBtn = Instance.new("TextButton", KeyFrame)
+        SubmitBtn.Size = UDim2.new(1, -40, 0, 40)
+        SubmitBtn.Position = UDim2.new(0, 20, 0, 112)
+        SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
+        SubmitBtn.Text = "تحقق وتشغيل"
+        SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        SubmitBtn.Font = Enum.Font.SourceSansBold
+        SubmitBtn.TextSize = 17
+
+        local SubmitCorner = Instance.new("UICorner", SubmitBtn)
+        SubmitCorner.CornerRadius = UDim.new(0, 7)
+
+        local StatusLabel = Instance.new("TextLabel", KeyFrame)
+        StatusLabel.Size = UDim2.new(1, -20, 0, 22)
+        StatusLabel.Position = UDim2.new(0, 10, 1, -26)
+        StatusLabel.BackgroundTransparency = 1
+        StatusLabel.Text = ""
+        StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
+        StatusLabel.Font = Enum.Font.SourceSans
+        StatusLabel.TextSize = 14
+
+        local passed = false
+        SubmitBtn.MouseButton1Click:Connect(function()
+            if KeyInput.Text == correctKey then
+                StatusLabel.TextColor3 = Color3.fromRGB(0, 255, 120)
+                StatusLabel.Text = "تم التحقق بنجاح! جاري التشغيل..."
+                
+                -- حفظ وقت الدخول في ملف
+                if writefile then
+                    pcall(function()
+                        writefile(saveFile, tostring(os.time()))
+                    end)
+                end
+                
+                task.wait(0.35)
+                passed = true
+                KeyGui:Destroy()
+            else
+                StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
+                StatusLabel.Text = "المفتاح خاطئ! حاول مرة أخرى."
+            end
+        end)
+
+        while not passed do
+            task.wait(0.1)
+        end
+    end
+end
+
 --[[
     y3z | واجهة اللعب المتكاملة (خفيف جداً)
 ]]
@@ -175,7 +308,7 @@ local function toast(msg)
 end
 
 local function dragify(frame, handle, onTap)
-    local dragging, moved, inpObj, startInp, startPos = false, false
+    local dragging, moved, inpObj, startInp, startPos = false, false, nil, nil, nil
     handle.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
             dragging, moved, startInp, startPos = true, false, inp.Position, frame.Position
@@ -1136,12 +1269,13 @@ makeSlider(ShadersWin, "إضاءة الظلال (0-255): ", "Ambient (0-255): ",
 end, UDim2.new(0.04, 0, 0.765, 0), UDim2.new(0.92, 0, 0, 38), 82, function(s) syncA = s end)
 
 -- إخفاء أسماء اللاعبين المخصصة في الماب
-local hideTagsOn = false
+local hideTagsOn = true
 local tagCache = {}
+local syncHideTagsSwitch = nil
 
 local function applyMapPlayerTagsHide(hide)
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character then
+        if p.Character then
             local hum = p.Character:FindFirstChildOfClass("Humanoid")
             if hum then
                 if hide then
@@ -1168,6 +1302,19 @@ local function applyMapPlayerTagsHide(hide)
         end
     end
 end
+
+local function setHideTags(on, showToast)
+    hideTagsOn = on == true
+    if syncHideTagsSwitch then
+        pcall(function() syncHideTagsSwitch(hideTagsOn) end)
+    end
+    pcall(function() applyMapPlayerTagsHide(hideTagsOn) end)
+    if showToast then
+        toast(hideTagsOn and L("تم إخفاء جميع اليوزرات", "All usernames hidden") or L("تم إظهار جميع اليوزرات", "All usernames shown"))
+    end
+end
+
+setHideTags(true, false)
 
 local cKeys = {"white", "black", "cyan", "red", "green", "gold", "blue", "purple", "orange"}
 local themeBtns = {}
@@ -1348,12 +1495,6 @@ makeSwitch(VisPage, "فتح واجهة الشادرات", "Open Shaders Window",
     ShadersWin.Visible = on
 end, function(s) syncShaders = s end)
 
-makeSwitch(VisPage, "إخفاء أسماء اللاعبين واللفل وكل شي", "Hide All Player Tags & Level", function(on)
-    hideTagsOn = on
-    applyMapPlayerTagsHide(on)
-    toast(on and L("تم إخفاء أسماء اللاعبين بالماب", "Player map tags hidden") or L("تم إظهار أسماء اللاعبين بالماب", "Player map tags restored"))
-end)
-
 makeSlider(VisPage, "زاوية الكاميرا (FOV): ", "Camera FOV: ", 50, 110, 70, function(v)
     if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = v end
 end)
@@ -1372,6 +1513,10 @@ end)
 makeSwitch(SetPage, "فتح واجهة اختيار لون الواجهة", "Open UI Theme Picker Window", function(on)
     ThemeWin.Visible = on
 end, function(s) syncTheme = s end)
+
+makeSwitch(SetPage, "إخفاء أسماء اللاعبين واللفل وكل شي", "Hide All Player Tags & Level", function(on)
+    setHideTags(on, true)
+end, function(s) syncHideTagsSwitch = s end, true)
 
 -- ==========================================
 -- 8. الحلقة الرئيسية الخفيفة
