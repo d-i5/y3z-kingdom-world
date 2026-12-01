@@ -1,105 +1,136 @@
 -- =========================================================
--- y3z | Key System
--- المفتاح: y3z_kingdom_world_2027
+-- ⚠️ غيّر المفتاح من هنا في أي وقت تريد ⚠️
+local correctKey = "y3z_kingdom_world_2027"
+-- =========================================================
+
+-- =========================================================
+-- y3z | Key System (نظام المفتاح مع صلاحية 48 ساعة)
 -- =========================================================
 do
-    local correctKey = "y3z_kingdom_world_2027"
-    local CoreGuiService = game:GetService("CoreGui")
-    local PlayersService = game:GetService("Players")
+    local expirySeconds = 48 * 60 * 60 -- 48 ساعة
+    local saveFile = "y3z_key_timestamp.txt" -- اسم الملف الذي سيتم حفظ الوقت فيه
+    local currentTime = os.time()
+    local isKeyValid = false
 
-    local KeyGui = Instance.new("ScreenGui")
-    KeyGui.Name = "y3z_KeySystem"
-    KeyGui.ResetOnSpawn = false
-    KeyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    KeyGui.DisplayOrder = 1000000
-
-    local ok = pcall(function()
-        KeyGui.Parent = CoreGuiService
-    end)
-    if not ok then
-        KeyGui.Parent = PlayersService.LocalPlayer:WaitForChild("PlayerGui")
+    -- التحقق مما إذا كان المفتاح محفوظاً ولم تنتهي صلاحيته
+    if isfile and readfile then
+        local success, content = pcall(function() return readfile(saveFile) end)
+        if success and content and tonumber(content) then
+            local savedTime = tonumber(content)
+            -- إذا كان الوقت المنقضي أقل من 48 ساعة
+            if (currentTime - savedTime) < expirySeconds then
+                isKeyValid = true
+            end
+        end
     end
 
-    local KeyFrame = Instance.new("Frame", KeyGui)
-    KeyFrame.Size = UDim2.new(0, 320, 0, 200)
-    KeyFrame.Position = UDim2.new(0.5, -160, 0.5, -100)
-    KeyFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
-    KeyFrame.BorderSizePixel = 0
-    KeyFrame.Active = true
-    KeyFrame.Draggable = true
+    -- إذا كان المفتاح صالحاً، لا تظهر النافذة
+    if not isKeyValid then
+        local CoreGuiService = game:GetService("CoreGui")
+        local PlayersService = game:GetService("Players")
 
-    local KeyCorner = Instance.new("UICorner", KeyFrame)
-    KeyCorner.CornerRadius = UDim.new(0, 12)
+        local KeyGui = Instance.new("ScreenGui")
+        KeyGui.Name = "y3z_KeySystem"
+        KeyGui.ResetOnSpawn = false
+        KeyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        KeyGui.DisplayOrder = 1000000
 
-    local Title = Instance.new("TextLabel", KeyFrame)
-    Title.Size = UDim2.new(1, 0, 0, 28)
-    Title.Position = UDim2.new(0, 0, 0, 10)
-    Title.BackgroundTransparency = 1
-    Title.Text = "y3z | أدخل المفتاح للمتابعة"
-    Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-    Title.Font = Enum.Font.SourceSansBold
-    Title.TextSize = 18
-
-    local KeyHint = Instance.new("TextLabel", KeyFrame)
-    KeyHint.Size = UDim2.new(1, 0, 0, 20)
-    KeyHint.Position = UDim2.new(0, 0, 0, 36)
-    KeyHint.BackgroundTransparency = 1
-    KeyHint.Text = "تحصل على المفتاح من سيرفر الديسكورد"
-    KeyHint.TextColor3 = Color3.fromRGB(200, 200, 200)
-    KeyHint.Font = Enum.Font.SourceSans
-    KeyHint.TextSize = 14
-
-    local KeyInput = Instance.new("TextBox", KeyFrame)
-    KeyInput.Size = UDim2.new(1, -40, 0, 40)
-    KeyInput.Position = UDim2.new(0, 20, 0, 62)
-    KeyInput.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
-    KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-    KeyInput.PlaceholderText = "ضع المفتاح هنا..."
-    KeyInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
-    KeyInput.Font = Enum.Font.SourceSans
-    KeyInput.TextSize = 17
-    KeyInput.ClearTextOnFocus = false
-
-    local InputCorner = Instance.new("UICorner", KeyInput)
-    InputCorner.CornerRadius = UDim.new(0, 7)
-
-    local SubmitBtn = Instance.new("TextButton", KeyFrame)
-    SubmitBtn.Size = UDim2.new(1, -40, 0, 40)
-    SubmitBtn.Position = UDim2.new(0, 20, 0, 112)
-    SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
-    SubmitBtn.Text = "تحقق وتشغيل"
-    SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    SubmitBtn.Font = Enum.Font.SourceSansBold
-    SubmitBtn.TextSize = 17
-
-    local SubmitCorner = Instance.new("UICorner", SubmitBtn)
-    SubmitCorner.CornerRadius = UDim.new(0, 7)
-
-    local StatusLabel = Instance.new("TextLabel", KeyFrame)
-    StatusLabel.Size = UDim2.new(1, -20, 0, 22)
-    StatusLabel.Position = UDim2.new(0, 10, 1, -26)
-    StatusLabel.BackgroundTransparency = 1
-    StatusLabel.Text = ""
-    StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
-    StatusLabel.Font = Enum.Font.SourceSans
-    StatusLabel.TextSize = 14
-
-    local passed = false
-    SubmitBtn.MouseButton1Click:Connect(function()
-        if KeyInput.Text == correctKey then
-            StatusLabel.TextColor3 = Color3.fromRGB(0, 255, 120)
-            StatusLabel.Text = "تم التحقق بنجاح! جاري التشغيل..."
-            task.wait(0.35)
-            passed = true
-            KeyGui:Destroy()
-        else
-            StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
-            StatusLabel.Text = "المفتاح خاطئ! حاول مرة أخرى."
+        local ok = pcall(function()
+            KeyGui.Parent = CoreGuiService
+        end)
+        if not ok then
+            KeyGui.Parent = PlayersService.LocalPlayer:WaitForChild("PlayerGui")
         end
-    end)
 
-    while not passed do
-        task.wait(0.1)
+        local KeyFrame = Instance.new("Frame", KeyGui)
+        KeyFrame.Size = UDim2.new(0, 320, 0, 200)
+        KeyFrame.Position = UDim2.new(0.5, -160, 0.5, -100)
+        KeyFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+        KeyFrame.BorderSizePixel = 0
+        KeyFrame.Active = true
+        KeyFrame.Draggable = true
+
+        local KeyCorner = Instance.new("UICorner", KeyFrame)
+        KeyCorner.CornerRadius = UDim.new(0, 12)
+
+        local Title = Instance.new("TextLabel", KeyFrame)
+        Title.Size = UDim2.new(1, 0, 0, 28)
+        Title.Position = UDim2.new(0, 0, 0, 10)
+        Title.BackgroundTransparency = 1
+        Title.Text = "y3z | أدخل المفتاح للمتابعة"
+        Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+        Title.Font = Enum.Font.SourceSansBold
+        Title.TextSize = 18
+
+        local KeyHint = Instance.new("TextLabel", KeyFrame)
+        KeyHint.Size = UDim2.new(1, 0, 0, 20)
+        KeyHint.Position = UDim2.new(0, 0, 0, 36)
+        KeyHint.BackgroundTransparency = 1
+        KeyHint.Text = "تحصل على المفتاح من سيرفر الديسكورد"
+        KeyHint.TextColor3 = Color3.fromRGB(200, 200, 200)
+        KeyHint.Font = Enum.Font.SourceSans
+        KeyHint.TextSize = 14
+
+        local KeyInput = Instance.new("TextBox", KeyFrame)
+        KeyInput.Size = UDim2.new(1, -40, 0, 40)
+        KeyInput.Position = UDim2.new(0, 20, 0, 62)
+        KeyInput.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
+        KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+        KeyInput.PlaceholderText = "ضع المفتاح هنا..."
+        KeyInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
+        KeyInput.Font = Enum.Font.SourceSans
+        KeyInput.TextSize = 17
+        KeyInput.ClearTextOnFocus = false
+
+        local InputCorner = Instance.new("UICorner", KeyInput)
+        InputCorner.CornerRadius = UDim.new(0, 7)
+
+        local SubmitBtn = Instance.new("TextButton", KeyFrame)
+        SubmitBtn.Size = UDim2.new(1, -40, 0, 40)
+        SubmitBtn.Position = UDim2.new(0, 20, 0, 112)
+        SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
+        SubmitBtn.Text = "تحقق وتشغيل"
+        SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        SubmitBtn.Font = Enum.Font.SourceSansBold
+        SubmitBtn.TextSize = 17
+
+        local SubmitCorner = Instance.new("UICorner", SubmitBtn)
+        SubmitCorner.CornerRadius = UDim.new(0, 7)
+
+        local StatusLabel = Instance.new("TextLabel", KeyFrame)
+        StatusLabel.Size = UDim2.new(1, -20, 0, 22)
+        StatusLabel.Position = UDim2.new(0, 10, 1, -26)
+        StatusLabel.BackgroundTransparency = 1
+        StatusLabel.Text = ""
+        StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
+        StatusLabel.Font = Enum.Font.SourceSans
+        StatusLabel.TextSize = 14
+
+        local passed = false
+        SubmitBtn.MouseButton1Click:Connect(function()
+            if KeyInput.Text == correctKey then
+                StatusLabel.TextColor3 = Color3.fromRGB(0, 255, 120)
+                StatusLabel.Text = "تم التحقق بنجاح! جاري التشغيل..."
+                
+                -- حفظ وقت الدخول في ملف
+                if writefile then
+                    pcall(function()
+                        writefile(saveFile, tostring(os.time()))
+                    end)
+                end
+                
+                task.wait(0.35)
+                passed = true
+                KeyGui:Destroy()
+            else
+                StatusLabel.TextColor3 = Color3.fromRGB(255, 70, 70)
+                StatusLabel.Text = "المفتاح خاطئ! حاول مرة أخرى."
+            end
+        end)
+
+        while not passed do
+            task.wait(0.1)
+        end
     end
 end
 
@@ -1486,7 +1517,6 @@ makeSwitch(SetPage, "فتح واجهة اختيار لون الواجهة", "Ope
     ThemeWin.Visible = on
 end, function(s) syncTheme = s end)
 
--- تم نقل زر إخفاء اليوزرات إلى الإعدادات هنا
 makeSwitch(SetPage, "إخفاء أسماء اللاعبين واللفل وكل شي", "Hide All Player Tags & Level", function(on)
     setHideTags(on, true)
 end, function(s) syncHideTagsSwitch = s end, true)
